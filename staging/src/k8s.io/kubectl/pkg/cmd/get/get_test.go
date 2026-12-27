@@ -891,6 +891,53 @@ func TestEmptyResultJSON(t *testing.T) {
 	}
 }
 
+func TestGetJSONWithErrors(t *testing.T) {
+	pods, _, _ := cmdtesting.TestData()
+
+	tests := []struct {
+		name         string
+		podsAllowed  bool
+		expectOutput bool
+	}{
+		{name: "nothing retrieved", podsAllowed: false, expectOutput: false},
+		{name: "some items retrieved", podsAllowed: true, expectOutput: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			exitCode := 0
+			cmdutil.BehaviorOnFatal(func(_ string, code int) { exitCode = code })
+			defer cmdutil.DefaultBehaviorOnFatal()
+
+			tf := cmdtesting.NewTestFactory().WithNamespace("test")
+			defer tf.Cleanup()
+			codec := scheme.Codecs.LegacyCodec(scheme.Scheme.PrioritizedVersionsAllGroups()...)
+
+			tf.UnstructuredClient = &fake.RESTClient{
+				NegotiatedSerializer: resource.UnstructuredPlusDefaultContentConfig().NegotiatedSerializer,
+				Client: fake.CreateHTTPClient(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Path == "/namespaces/test/pods" && tc.podsAllowed {
+						return &http.Response{StatusCode: http.StatusOK, Header: cmdtesting.DefaultHeader(), Body: cmdtesting.ObjBody(codec, pods)}, nil
+					}
+					return &http.Response{StatusCode: http.StatusForbidden, Header: cmdtesting.DefaultHeader(), Body: cmdtesting.StringBody("")}, nil
+				}),
+			}
+			tf.ClientConfigVal = cmdtesting.DefaultClientConfig()
+
+			streams, _, outbuf, _ := genericiooptions.NewTestIOStreams()
+			cmd := NewCmdGet("kubectl", tf, streams)
+			cmd.Flags().Set("output", "json")
+			cmd.Run(cmd, []string{"pods,services"})
+
+			if exitCode != 1 {
+				t.Errorf("expected exit code 1, got %d", exitCode)
+			}
+			if hasOutput := outbuf.Len() > 0; hasOutput != tc.expectOutput {
+				t.Errorf("expected output: %v, got: %q", tc.expectOutput, outbuf.String())
+			}
+		})
+	}
+}
+
 func TestGetSortedObjects(t *testing.T) {
 	pods := &corev1.PodList{
 		ListMeta: metav1.ListMeta{

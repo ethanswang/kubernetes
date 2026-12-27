@@ -741,6 +741,11 @@ func (o *GetOptions) printGeneric(r *resource.Result) error {
 		return err
 	}
 
+	// an empty list would read as "none exist", but we don't know that if there were errors
+	if len(infos) == 0 && len(errs) > 0 {
+		return utilerrors.Reduce(utilerrors.Flatten(utilerrors.NewAggregate(errs)))
+	}
+
 	var obj runtime.Object
 	if !singleItemImplied || len(infos) != 1 {
 		// we have zero or multple items, so coerce all items into a list.
